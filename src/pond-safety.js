@@ -2,7 +2,7 @@ import { DEVICE_FRESHNESS_MS } from '@smarthome/core';
 
 const idFor = (assignments, role) => Object.keys(assignments).find(id => assignments[id] === role) || null;
 export class PondSafetyError extends Error { constructor(message, code = 'POND_SAFETY') { super(message); this.code = code; } }
-export function createPondController({ runtime, roleStore, log = event => console.warn('[pond-safety]', JSON.stringify(event)), now = Date.now }) {
+export function createPondController({ runtime, roleStore, readDeviceIds = async () => runtime.deviceList.map(device => device.id), isConfigurationSafe = () => true, log = event => console.warn('[pond-safety]', JSON.stringify(event)), now = Date.now }) {
   let lastDiagnostic = null;
   function diagnostic(event) {
     const key = JSON.stringify(event);
@@ -21,11 +21,12 @@ export function createPondController({ runtime, roleStore, log = event => consol
     return { reason, state: state.state ?? null, online: !!state.online, degraded: !!state.communicationDegraded, failures: state.consecutiveFailures ?? null, ageMs };
     } catch { return { reason: 'DIAGNOSTIC_UNAVAILABLE' }; }
   }
-  async function assignments() { return roleStore.read(runtime.deviceList.map(device => device.id)); }
+  async function assignments() { return roleStore.read(await readDeviceIds()); }
   async function set(role, on) {
     const roles = await assignments(); const id = idFor(roles, role);
     if (!id || !runtime.hasDevice(id)) throw new PondSafetyError(`Ruolo ${role} non disponibile.`, 'ROLE_UNAVAILABLE');
     if (role === 'heater' && on) {
+      if (!isConfigurationSafe()) throw new PondSafetyError('Configurazione prese non affidabile.', 'CONFIGURATION_UNSAFE');
       const pump = idFor(roles, 'pump');
       if (!pump || !runtime.hasDevice(pump) || !runtime.isFreshAndReliable(pump, DEVICE_FRESHNESS_MS) || runtime.snapshot(pump).state !== 'ON') { diagnostic({ action: 'heater-on-blocked', ...pumpStatus(pump) }); throw new PondSafetyError('Riscaldatore consentito solo con pompa online, fresca e ON.', 'PUMP_REQUIRED'); }
     }
@@ -60,8 +61,9 @@ export function createPondController({ runtime, roleStore, log = event => consol
   }
   async function protectBeforePumpLoss() {
     const roles = await assignments(); const heater = idFor(roles, 'heater');
-    if (!heater || !runtime.hasDevice(heater)) return;
-    return runtime.withDevices([heater], async managed => { const state = await managed.read(heater); if (state.state === 'ON') { const off = await managed.setDeviceOn(heater, false); if (off.state !== 'OFF') throw new PondSafetyError('Spegnimento riscaldatore non confermato.', 'HEATER_OFF_UNCONFIRMED'); } });
+    if (!heater) return;
+    if (!runtime.hasDevice(heater)) throw new PondSafetyError('Spegnimento riscaldatore non confermato.', 'HEATER_OFF_UNCONFIRMED');
+    return runtime.withDevices([heater], async managed => { const state = await managed.read(heater); if (state.state === 'ON') { const off = await managed.setDeviceOn(heater, false); if (off.state !== 'OFF') throw new PondSafetyError('Spegnimento riscaldatore non confermato.', 'HEATER_OFF_UNCONFIRMED'); } else if (state.state !== 'OFF') throw new PondSafetyError('Spegnimento riscaldatore non confermato.', 'HEATER_OFF_UNCONFIRMED'); });
   }
   return { set, monitor, heaterIsOn, protectBeforePumpLoss };
 }

@@ -5,6 +5,15 @@ const ROLE_PATTERN = /^[a-z][a-z0-9_-]*$/;
 export const HOME_SENSOR_ROLES = Object.freeze(['temperature_cucina', 'temperature_camera', 'temperature_cameretta', 'temperature_giardino']);
 export const HOME_CAMERA_ROLES = Object.freeze(['camera_terrazzo', 'camera_pond']);
 export const POND_PLUG_ROLES = Object.freeze(['pump', 'heater']);
+async function replaceRoleFile(from, to) {
+  for (let attempt = 0; ; attempt++) {
+    try { await rename(from, to); return; }
+    catch (error) {
+      if (!['EPERM', 'EBUSY'].includes(error.code) || attempt >= 5) throw error;
+      await new Promise(resolve => setTimeout(resolve, 10 * (attempt + 1)));
+    }
+  }
+}
 
 export class DeviceRoleStore {
   constructor({ filePath }) {
@@ -28,7 +37,7 @@ export class DeviceRoleStore {
       await mkdir(path.dirname(this.filePath), { recursive: true });
       const temporaryPath = `${this.filePath}.tmp`;
       await writeFile(temporaryPath, `${JSON.stringify({ version: 1, assignments: normalized }, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
-      await rename(temporaryPath, this.filePath);
+      await replaceRoleFile(temporaryPath, this.filePath);
       return normalized;
     });
     this.writeQueue = operation.catch(() => {});
@@ -48,7 +57,7 @@ export class DeviceRoleStore {
       await mkdir(path.dirname(this.filePath), { recursive: true });
       const temporaryPath = `${this.filePath}.tmp`;
       await writeFile(temporaryPath, `${JSON.stringify({ version: 1, assignments: normalized }, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
-      await rename(temporaryPath, this.filePath);
+      await replaceRoleFile(temporaryPath, this.filePath);
       return normalized;
     });
     this.writeQueue = operation.catch(() => {});
@@ -66,7 +75,7 @@ export class DeviceRoleStore {
       await mkdir(path.dirname(this.filePath), { recursive: true });
       const temporaryPath = `${this.filePath}.tmp`;
       await writeFile(temporaryPath, `${JSON.stringify({ version: 1, assignments: normalized }, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
-      await rename(temporaryPath, this.filePath);
+      await replaceRoleFile(temporaryPath, this.filePath);
       return normalized;
     });
     this.writeQueue = operation.catch(() => {});
@@ -82,13 +91,17 @@ export class DeviceRoleStore {
     const operation = this.writeQueue.then(async () => {
       const assignments = await this.read(deviceIds);
       if (!Object.hasOwn(assignments, deviceId)) throw new Error(missing);
-      if (role !== 'none') for (const id of deviceIds) if (id !== deviceId && assignments[id] === role) assignments[id] = assignments[deviceId] === 'none' ? 'none' : assignments[deviceId];
+      if (role !== 'none' && deviceIds.some(id => id !== deviceId && assignments[id] === role)) {
+        const error = new Error('Ruolo già assegnato a un’altra presa.');
+        error.code = 'POND_ROLE_CONFLICT';
+        throw error;
+      }
       assignments[deviceId] = role;
       const normalized = this.#normalize(assignments, deviceIds);
       await mkdir(path.dirname(this.filePath), { recursive: true });
       const temporaryPath = `${this.filePath}.tmp`;
       await writeFile(temporaryPath, `${JSON.stringify({ version: 1, assignments: normalized }, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
-      await rename(temporaryPath, this.filePath);
+      await replaceRoleFile(temporaryPath, this.filePath);
       return normalized;
     }); this.writeQueue = operation.catch(() => {}); return operation;
   }

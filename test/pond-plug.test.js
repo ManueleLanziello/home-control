@@ -27,6 +27,19 @@ test('P105 runtime passes injected credentials only to its client factory', asyn
   let options; const runtime = createPondPlugRuntime({ devices: [plug('pump', '192.0.2.1')], username: 'fake-user', password: 'fake-password', createClient: input => { options = input; return { async getDeviceInfo() { return { device_on: false }; }, close() {} }; } });
   try { await runtime.read('pump'); assert.equal(options.username, 'fake-user'); assert.equal(options.password, 'fake-password'); assert.equal(options.ip, '192.0.2.1'); assert.equal(Object.hasOwn(runtime.deviceList[0], 'password'), false); } finally { runtime.stop(); }
 });
+test('runtime stops polling removed and replaced physical plugs', async () => {
+  const reads = []; const closed = [];
+  const runtime = createPondPlugRuntime({ devices: [plug('pump', '192.0.2.1'), plug('heater', '192.0.2.2')], createClient: device => ({
+    async getDeviceInfo() { reads.push(device.ip); return { device_on: false }; }, close() { closed.push(device.ip); },
+  }) });
+  try {
+    await runtime.pollAll();
+    runtime.reconcileDevices([{ ...runtime.deviceList.find(d => d.id === 'pump'), ip: '192.0.2.3' }]);
+    assert.deepEqual(closed.sort(), ['192.0.2.1', '192.0.2.2']);
+    reads.length = 0; await runtime.pollAll();
+    assert.deepEqual(reads, ['192.0.2.3']); assert.equal(runtime.hasDevice('heater'), false);
+  } finally { runtime.stop(); }
+});
 test('pond safety requires a fresh ON pump and confirms heater OFF before pump OFF', async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'pond-role-')); const ids = ['pump', 'heater']; const roles = new DeviceRoleStore({ filePath: path.join(dir, 'roles.json') });
   const state = new Map([['pump', true], ['heater', true]]); const runtime = createPondPlugRuntime({ devices: [plug('pump', '192.0.2.1'), plug('heater', '192.0.2.2')], createClient: device => ({ async getDeviceInfo() { return { device_on: state.get(device.id) }; }, async setDeviceOn(on) { state.set(device.id, on); }, close() {} }) });
@@ -43,7 +56,7 @@ test('safety absorbs DEVICE_BACKOFF, keeps pump unreliable and can protect on a 
   assert.equal((await controller.monitor()).action, 'heater-off');
   assert.equal(heaterOn, false);
 });
-test('role assignment atomically swaps pond plug roles', async () => { const dir = await mkdtemp(path.join(os.tmpdir(), 'pond-swap-')); const store = new DeviceRoleStore({ filePath: path.join(dir, 'roles.json') }); try { await store.assignPondPlug('a', 'pump', ['a', 'b']); await store.assignPondPlug('b', 'heater', ['a', 'b']); const swapped = await store.assignPondPlug('a', 'heater', ['a', 'b']); assert.deepEqual(swapped, { a: 'heater', b: 'pump' }); } finally { await rm(dir, { recursive: true, force: true }); } });
+test('role assignment rejects conflicts without changing either plug', async () => { const dir = await mkdtemp(path.join(os.tmpdir(), 'pond-role-')); const store = new DeviceRoleStore({ filePath: path.join(dir, 'roles.json') }); try { await store.assignPondPlug('a', 'pump', ['a', 'b']); await store.assignPondPlug('b', 'heater', ['a', 'b']); await assert.rejects(store.assignPondPlug('a', 'heater', ['a', 'b']), { code: 'POND_ROLE_CONFLICT' }); assert.deepEqual(await store.read(['a', 'b']), { a: 'pump', b: 'heater' }); } finally { await rm(dir, { recursive: true, force: true }); } });
 
 test('P105 rifiuta un comando il cui readback non conferma lo stato richiesto', async () => {
   const runtime = createPondPlugRuntime({ devices: [plug('pump', '192.0.2.1')], createClient: () => ({ async setDeviceOn() {}, async getDeviceInfo() { return { device_on: false }; }, close() {} }) });

@@ -140,12 +140,14 @@ export function initSettings(root = document) {
     try {
       await request(data.id ? `/api/hardware/pond-plugs/${encodeURIComponent(data.id)}` : '/api/hardware/pond-plugs', { method: data.id ? 'PUT' : 'POST', body: JSON.stringify(data) });
       plugForm.reset();
+      plugForm.elements.id.value = '';
+      plugForm.querySelector('[type="submit"]').textContent = 'Salva presa';
       plugCancel.hidden = true;
       message('Presa salvata. Verificala prima dell’uso.');
       await loadPlugs();
     } catch (error) { message(error.message); }
   });
-  plugCancel.addEventListener('click', () => { plugForm.reset(); plugCancel.hidden = true; message(); });
+  plugCancel.addEventListener('click', () => { plugForm.reset(); plugForm.elements.id.value = ''; plugForm.querySelector('[type="submit"]').textContent = 'Salva presa'; plugCancel.hidden = true; message(); });
   plugList.addEventListener('click', async event => {
     const target = event.target;
     const id = target.dataset.id;
@@ -157,6 +159,9 @@ export function initSettings(root = document) {
         const plug = (await request('/api/hardware/pond-plugs')).plugs.find(item => item.id === id);
         plugForm.elements.id.value = plug.id;
         plugForm.elements.alias.value = plug.alias;
+        plugForm.elements.model.value = plug.model;
+        plugForm.elements.role.value = plug.role || 'none';
+        plugForm.querySelector('[type="submit"]').textContent = 'Salva modifiche';
         plugForm.elements.ip.value = plug.connection?.ip || '';
         plugForm.elements.mac.value = plug.identity?.mac || '';
         plugCancel.hidden = false;
