@@ -1,3 +1,4 @@
+import { createCiarraCommands } from './ciarra-commands.js';
 import {
   beginModeRequest,
   bindBoilerSetpointSlider,
@@ -35,7 +36,8 @@ let thermostatMutation = createThermostatMutationState();
 const setpointEditor = createBoilerSetpointEditor({ onChange: () => renderBoiler(boilerSnapshot) });
 let cancelSetpointPointer = () => {};
 let thermostatRefreshPromise = null;
-let cappaSaving = false;
+let cappaRevision = 0;
+let cappaSliderDraft = null;
 let settingsPanelPromise = null;
 const FLOORPLAN_VIEWBOX = { x: 1763.5, y: 1736.5, width: 1656, height: 1723 };
 const REFERENCE_VIEWBOX = { x: 925, y: 1730, width: 3343, height: 1731 };
@@ -360,12 +362,12 @@ const cappaAsset = name => homeControlPath('/design/' + name);
 function syncCappaFanPresentation(fanSpeed) {
   const speed = Number.isInteger(fanSpeed) && fanSpeed >= 0 && fanSpeed <= 4 ? fanSpeed : 0;
   for (const button of document.querySelectorAll('[data-cappa-fan-speed]')) {
-    button.classList.toggle('is-active', Number(button.dataset.cappaFanSpeed) === speed);
+    button.classList.toggle('is-active', Number(button.dataset.cappaFanSpeed) === fanSpeed);
   }
   const slider = document.querySelector('[data-cappa-fan-slider]');
   if (slider) {
-    slider.value = String(speed);
-    slider.style.setProperty('--fan-speed', String(speed / 4 * 100) + '%');
+    slider.value = String(cappaSliderDraft ?? speed);
+    slider.style.setProperty('--fan-speed', String(Number(slider.value) / 4 * 100) + '%');
   }
 }
 
@@ -373,7 +375,7 @@ function renderCappa(snapshot = cappaSnapshot) {
   const online = snapshot?.online === true;
   const power = typeof snapshot?.power === 'boolean' ? snapshot.power : null;
   const light = ['off', 'level1', 'level2'].includes(snapshot?.light) ? snapshot.light : null;
-  const disabled = !online || cappaSaving;
+  const disabled = !online;
   const onlineElement = document.querySelector('[data-cappa-online]');
   if (onlineElement) {
     onlineElement.textContent = online ? 'Online' : 'Offline';
@@ -386,6 +388,7 @@ function renderCappa(snapshot = cappaSnapshot) {
   if (powerButton) {
     powerButton.disabled = disabled || power === null;
     powerButton.setAttribute('aria-pressed', String(power === true));
+    powerButton.setAttribute('aria-busy', String(cappaCommands.requested('power') !== undefined));
   }
   const powerIcon = document.querySelector('[data-cappa-power-icon]');
   if (powerIcon && power !== null) powerIcon.src = cappaAsset(power ? 'poweron.svg' : 'poweroff.svg');
@@ -393,6 +396,7 @@ function renderCappa(snapshot = cappaSnapshot) {
   if (powerLabel) powerLabel.textContent = power === null ? 'Non disponibile' : power ? 'SPEGNI' : 'ACCENDI';
   for (const button of document.querySelectorAll('[data-cappa-fan-speed]')) {
     button.disabled = disabled;
+    button.setAttribute('aria-busy', String(Number(button.dataset.cappaFanSpeed) === cappaCommands.requested('fanSpeed')));
   }
   syncCappaFanPresentation(snapshot?.fanSpeed);
   const fanSlider = document.querySelector('[data-cappa-fan-slider]');
@@ -401,6 +405,7 @@ function renderCappa(snapshot = cappaSnapshot) {
   if (lightIcon && light) lightIcon.src = cappaAsset(light === 'off' ? 'lampoff.svg' : 'lampon.svg');
   for (const button of document.querySelectorAll('[data-cappa-light]')) {
     button.disabled = disabled;
+    button.setAttribute('aria-busy', String(button.dataset.cappaLight === cappaCommands.requested('light')));
     button.classList.toggle('is-active', button.dataset.cappaLight === light);
   }
   const operatingStatus = document.querySelector('[data-cappa-operating-status]');
@@ -409,26 +414,33 @@ function renderCappa(snapshot = cappaSnapshot) {
   if (updated) updated.textContent = updatedAtText(snapshot?.updatedAt);
 }
 
-async function sendCappaCommand(path, payload) {
-  if (cappaSaving) return;
-  cappaSaving = true;
-  const message = document.querySelector('[data-cappa-message]');
-  if (message) message.textContent = 'Comando in corso…';
-  renderCappa();
-  try {
-    const response = await fetch(homeControlPath(path), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
-    const result = await response.json();
-    if (!response.ok) throw new Error(result.error || 'Comando cappa non riuscito');
-    cappaSnapshot = result;
-    floorplanStore.applyHoodSnapshot(result);
-    if (message) message.textContent = '';
-  } catch (error) {
-    if (message) message.textContent = error.message;
-  } finally {
-    cappaSaving = false;
-    renderCappa();
-  }
+function applyCappa(state) {
+  cappaRevision++;
+  cappaSnapshot = state;
+  floorplanStore.applyHoodSnapshot(state);
 }
+
+const cappaCommands = createCiarraCommands({
+  async write(path, field, value, signal) {
+    const response = await fetch(homeControlPath(path), { method: 'PUT', signal,
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ [field]: value }) });
+    const result = await response.json();
+    if (!response.ok) throw Object.assign(new Error(result.error || 'Comando cappa non riuscito'), { state: result.state });
+    return result;
+  },
+  async read(signal) {
+    const response = await fetch(homeControlPath('/api/hood'), { signal, cache: 'no-store' });
+    if (!response.ok) throw new Error('Lettura cappa non disponibile');
+    return response.json();
+  },
+  confirmed: applyCappa,
+  unavailable() { applyCappa({ ...cappaSnapshot, online: false }); },
+  changed(message) {
+    const element = document.querySelector('[data-cappa-message]');
+    if (element) element.textContent = message;
+    renderCappa();
+  },
+});
 
 async function saveSetpoint() {
   if (boilerSnapshot?.thermostat?.mode !== 'manual' || thermostatMutation.phase !== 'idle') return;
@@ -473,6 +485,7 @@ function bindSetpointControls() {
 
 async function loadHomeSnapshot() {
   const requestedAt = Date.now();
+  const hoodRevision = cappaRevision;
   const requestedThermostatRevision = thermostatMutation.revision;
   try {
     await floorplanReady;
@@ -481,12 +494,12 @@ async function loadHomeSnapshot() {
     const home = await response.json();
     const acceptThermostat = shouldAcceptThermostatStatus({ requestedRevision: requestedThermostatRevision, currentRevision: thermostatMutation.revision });
     if (acceptThermostat) applyThermostatSnapshot(home.thermostat);
-    floorplanStore.applyHomeSnapshot({ ...home, thermostat: boilerSnapshot }, requestedAt);
+    if (hoodRevision === cappaRevision && !cappaCommands.busy && !(Date.parse(home.hood?.updatedAt) < Date.parse(cappaSnapshot?.updatedAt))) cappaSnapshot = home.hood;
+    floorplanStore.applyHomeSnapshot({ ...home, hood: cappaSnapshot, thermostat: boilerSnapshot }, requestedAt);
     indoorTemperatureRange = {
       minimum: Number.isFinite(home.indoorMinimumTemperature) ? home.indoorMinimumTemperature : null,
       maximum: Number.isFinite(home.indoorMaximumTemperature) ? home.indoorMaximumTemperature : null,
     };
-    cappaSnapshot = home.hood;
     renderBoiler(boilerSnapshot);
     renderCappa(cappaSnapshot);
     if (acceptThermostat) boilerEditor?.updateSnapshot(snapshotForThermostatDisplay(boilerSnapshot));
@@ -494,8 +507,8 @@ async function loadHomeSnapshot() {
     average.querySelector('strong').textContent = temperatureText(home.averageTemperature);
     average.querySelector('em').textContent = home.indoorSensorCount ? home.indoorSensorCount + ' sensori interni disponibili' : 'Sensori non disponibili';
   } catch {
-    floorplanStore.applyHomeSnapshot({ thermostat: boilerSnapshot });
-    cappaSnapshot = cappaSnapshot ? { ...cappaSnapshot, online: false } : null;
+    if (hoodRevision === cappaRevision && !cappaCommands.busy && cappaSnapshot) cappaSnapshot = { ...cappaSnapshot, online: false };
+    floorplanStore.applyHomeSnapshot({ thermostat: boilerSnapshot, hood: cappaSnapshot });
     indoorTemperatureRange = { minimum: null, maximum: null };
     renderBoiler(boilerSnapshot);
     renderCappa(cappaSnapshot);
@@ -630,21 +643,24 @@ function initCappaModal() {
   });
   document.addEventListener('home-control:open-cappa', () => { renderCappa(); if (!modal.open) modal.showModal(); });
   modal.querySelector('[data-cappa-power]').addEventListener('click', () => {
-    if (typeof cappaSnapshot?.power === 'boolean') void sendCappaCommand('/api/hood/power', { power: !cappaSnapshot.power });
+    if (typeof cappaSnapshot?.power === 'boolean') void cappaCommands.submit('/api/hood/power', 'power', !(cappaCommands.requested('power') ?? cappaSnapshot.power));
   });
   for (const button of modal.querySelectorAll('[data-cappa-fan-speed]')) button.addEventListener('click', () => {
     const fanSpeed = Number(button.dataset.cappaFanSpeed);
-    if (fanSpeed !== cappaSnapshot?.fanSpeed) void sendCappaCommand('/api/hood/fan-speed', { fanSpeed });
+    if (cappaCommands.busy || fanSpeed !== cappaSnapshot?.fanSpeed) cappaCommands.submit('/api/hood/fan-speed', 'fanSpeed', fanSpeed);
   });
   const fanSlider = modal.querySelector('[data-cappa-fan-slider]');
-  fanSlider.addEventListener('input', () => syncCappaFanPresentation(Number(fanSlider.value)));
+  fanSlider.addEventListener('input', () => { cappaSliderDraft = Number(fanSlider.value); syncCappaFanPresentation(cappaSnapshot?.fanSpeed); });
+  fanSlider.addEventListener('pointercancel', () => { cappaSliderDraft = null; renderCappa(); });
   fanSlider.addEventListener('change', () => {
     const fanSpeed = Number(fanSlider.value);
-    if (fanSpeed !== cappaSnapshot?.fanSpeed) void sendCappaCommand('/api/hood/fan-speed', { fanSpeed });
+    cappaSliderDraft = null;
+    renderCappa();
+    if (cappaCommands.busy || fanSpeed !== cappaSnapshot?.fanSpeed) cappaCommands.submit('/api/hood/fan-speed', 'fanSpeed', fanSpeed);
   });
   for (const button of modal.querySelectorAll('[data-cappa-light]')) button.addEventListener('click', () => {
     const light = button.dataset.cappaLight;
-    if (light !== cappaSnapshot?.light) void sendCappaCommand('/api/hood/light', { light });
+    if (cappaCommands.busy || light !== cappaSnapshot?.light) cappaCommands.submit('/api/hood/light', 'light', light);
   });
 }
 

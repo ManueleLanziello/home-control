@@ -51,3 +51,44 @@ test('popup CAPPA eredita il modal CALDAIA e offre controlli indipendenti power 
   assert.match(style, /\.boiler-modal \{ width: min\(780px/);
   assert.doesNotMatch(style, /\.boiler-modal\.cappa-modal/);
 });
+
+import { createCiarraCommands } from '../public/js/ciarra-commands.js';
+import { setImmediate as tick } from 'node:timers/promises';
+
+test('comandi rapidi conservano le barriere tra parametri e sostituiscono solo valori contigui', async () => {
+  const calls = [];
+  let release;
+  const first = new Promise(resolve => { release = resolve; });
+  const commands = createCiarraCommands({
+    write: async (_, field, value) => { calls.push([field, value]); await first; return {}; },
+    confirmed() {}, changed() {},
+  });
+  const submit = (field, value) => commands.submit('/', field, value);
+  submit('power', true);
+  submit('fanSpeed', 1);
+  submit('fanSpeed', 2);
+  submit('light', 'off');
+  submit('fanSpeed', 4);
+  submit('fanSpeed', 4);
+  assert.equal(commands.requested('fanSpeed'), 4);
+  assert.deepEqual(calls, [['power', true]]);
+  release(); await tick();
+  assert.deepEqual(calls, [['power', true], ['fanSpeed', 2], ['light', 'off'], ['fanSpeed', 4]]);
+  assert.equal(commands.busy, false);
+});
+
+test('scadenza della richiesta ripristina lo stato letto e libera il popup', async () => {
+  let state, message;
+  const commands = createCiarraCommands({
+    write: (_, field, value, signal) => new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason))),
+    read: async () => ({ power: false }), confirmed: actual => { state = actual; },
+    changed: text => { message = text; }, writeMs: 5, waitMs: 2,
+  });
+  commands.submit('/', 'power', true);
+  commands.submit('/', 'light', 'level1');
+  await new Promise(resolve => setTimeout(resolve, 30));
+  assert.deepEqual(state, { power: false });
+  assert.equal(commands.busy, false);
+  assert.match(message, /conferma scaduto/);
+  assert.match(message, /prima dell’invio/);
+});

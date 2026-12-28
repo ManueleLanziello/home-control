@@ -58,6 +58,7 @@ const STATIC_FILES = new Map([
   ['/base-path.js', ['base-path.js', 'text/javascript; charset=utf-8']],
   ['/style.css', ['style.css', 'text/css; charset=utf-8']],
   ['/floorplan.css', ['floorplan.css', 'text/css; charset=utf-8']],
+  ['/js/ciarra-commands.js', ['js/ciarra-commands.js', 'text/javascript; charset=utf-8']],
   ['/js/light-sound.js', ['js/light-sound.js', 'text/javascript; charset=utf-8']],
   ['/sounds/switch.ogg', ['sounds/switch.ogg', 'audio/ogg']],
   ['/js/floorplan.js', ['js/floorplan.js', 'text/javascript; charset=utf-8']],
@@ -630,7 +631,7 @@ export function createHomeControlServer({
     }
     if (url.pathname === '/api/hood') {
       if (request.method !== 'GET') return sendJson(response, 405, { error: 'Metodo non consentito' });
-      try { return sendJson(response, 200, (await homeStatus.readSnapshot()).hood); }
+      try { return sendJson(response, 200, await getHoodRuntime().getState()); }
       catch { return sendJson(response, 503, { error: 'Stato cappa non disponibile' }); }
     }
     if (url.pathname === '/api/hood/power') {
@@ -638,21 +639,21 @@ export function createHomeControlServer({
       const payload = await readJson(request);
       if (typeof payload?.power !== 'boolean') return sendJson(response, 400, { error: 'Stato power non valido' });
       try { const state = await getHoodRuntime().setPower(payload.power); homeStatus.invalidate(); return sendJson(response, 200, state); }
-      catch (error) { return sendJson(response, error?.code === 'CIARRA_WRITE_NOT_CONFIRMED' ? 409 : 503, { error: error.message || 'Comando power non disponibile' }); }
+      catch (error) { homeStatus.invalidate(); return sendJson(response, error?.code === 'CIARRA_WRITE_NOT_CONFIRMED' ? 409 : 503, { state: error.state, error: error.message || 'Comando power non disponibile' }); }
     }
     if (url.pathname === '/api/hood/fan-speed') {
       if (request.method !== 'PUT') return sendJson(response, 405, { error: 'Metodo non consentito' });
       const payload = await readJson(request);
       if (!Number.isInteger(payload?.fanSpeed) || payload.fanSpeed < 0 || payload.fanSpeed > 4) return sendJson(response, 400, { error: 'Velocita non valida' });
       try { const state = await getHoodRuntime().setFanSpeed(payload.fanSpeed); homeStatus.invalidate(); return sendJson(response, 200, state); }
-      catch (error) { return sendJson(response, error?.code === 'CIARRA_WRITE_NOT_CONFIRMED' ? 409 : 503, { error: error.message || 'Comando velocita non disponibile' }); }
+      catch (error) { homeStatus.invalidate(); return sendJson(response, error?.code === 'CIARRA_WRITE_NOT_CONFIRMED' ? 409 : 503, { state: error.state, error: error.message || 'Comando velocita non disponibile' }); }
     }
     if (url.pathname === '/api/hood/light') {
       if (request.method !== 'PUT') return sendJson(response, 405, { error: 'Metodo non consentito' });
       const payload = await readJson(request);
       if (!['off', 'level1', 'level2'].includes(payload?.light)) return sendJson(response, 400, { error: 'Luce non valida' });
       try { const state = await getHoodRuntime().setLight(payload.light); homeStatus.invalidate(); return sendJson(response, 200, state); }
-      catch (error) { return sendJson(response, error?.code === 'CIARRA_WRITE_NOT_CONFIRMED' ? 409 : 503, { error: error.message || 'Comando luce non disponibile' }); }
+      catch (error) { homeStatus.invalidate(); return sendJson(response, error?.code === 'CIARRA_WRITE_NOT_CONFIRMED' ? 409 : 503, { state: error.state, error: error.message || 'Comando luce non disponibile' }); }
     }
     if (url.pathname === '/api/floorplan/assets') {
       if (request.method !== 'GET') return sendJson(response, 405, { error: 'Metodo non consentito' });
