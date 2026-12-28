@@ -1,5 +1,5 @@
 export const CAMERA_WAKE_TIME_ZONE = 'Europe/Rome';
-export const CAMERA_WAKE_TIMES = new Set(['00:00', '06:30', '18:00']);
+export const CAMERA_WAKE_TIMES = new Set(['00:00', '06:30', '10:30', '14:30', '18:00']);
 
 function localTimeParts(date, timeZone) {
   return Object.fromEntries(new Intl.DateTimeFormat('en-CA', {

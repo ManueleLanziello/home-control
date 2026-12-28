@@ -5,20 +5,21 @@ import { CameraWakeScheduler } from '../src/camera-wake-scheduler.js';
 const at = value => new Date(value);
 const deferred = () => { let resolve; const promise = new Promise(done => { resolve = done; }); return { promise, resolve }; };
 
-test('wake scheduler uses Europe/Rome at 00:00, 06:30 and 18:00 only', async () => {
-  let now = at('2026-10-14T04:30:00.000Z'); // 06:30 in Europe/Rome
+test('wake scheduler calls C1 then C2 only in the five daily Europe/Rome slots', async () => {
   const calls = [];
-  const scheduler = new CameraWakeScheduler({ cameraRuntime: { async wakeForTelemetry(role) { calls.push(role); } }, now: () => now });
-  assert.equal(await scheduler.check(), true);
-  assert.deepEqual(calls, ['C1', 'C2']);
-  assert.equal(await scheduler.check(), false);
-  now = at('2026-10-14T16:00:00.000Z'); // 18:00 in Europe/Rome
-  assert.equal(await scheduler.check(), true);
-  now = at('2026-10-14T22:00:00.000Z'); // 00:00 in Europe/Rome
-  assert.equal(await scheduler.check(), true);
-  now = at('2026-10-14T22:01:00.000Z');
-  assert.equal(await scheduler.check(), false);
-  assert.deepEqual(calls, ['C1', 'C2', 'C1', 'C2', 'C1', 'C2']);
+  let now;
+  const scheduler = new CameraWakeScheduler({
+    cameraRuntime: { async wakeForTelemetry(role) { calls.push(role); } }, now: () => now,
+  });
+  const midnight = Date.parse('2026-10-14T00:00:00+02:00');
+  const scheduledMinutes = [0, 390, 630, 870, 1080]; // 00:00, 06:30, 10:30, 14:30, 18:00
+  for (let minute = 0; minute < 1440; minute++) {
+    now = new Date(midnight + minute * 60_000);
+    const scheduled = scheduledMinutes.includes(minute);
+    assert.equal(await scheduler.check(), scheduled);
+    if (scheduled) assert.equal(await scheduler.check(), false);
+    assert.deepEqual(calls.splice(0), scheduled ? ['C1', 'C2'] : []);
+  }
 });
 
 test('wake scheduler runs C1 then C2, continues after failure, and deduplicates concurrent checks', async () => {

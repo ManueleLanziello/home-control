@@ -89,13 +89,16 @@ button.floorplan-marker { pointer-events: auto; cursor: pointer; }
 .siren-test-controls { gap: 10px !important; margin-top: 14px; padding-top: 14px; border-top: 1px solid #284e64; }
 .siren-config-dialog button:disabled { opacity: .55; cursor: default; }
 @media (max-width: 420px) { .siren-config-dialog { padding: 14px; } .siren-config-form label { grid-template-columns: 1fr; gap: 6px; } .siren-config-form input[type="checkbox"] { justify-self: start; } }
-.camera-events-dialog { width: min(390px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); box-sizing: border-box; padding: 16px; margin: auto; border: 1px solid #3c718c; border-radius: 20px; background: #081522; color: #e5f3fc; overflow: auto; }
-.camera-events-dialog::backdrop { background: #0009; }
-.camera-events-dialog header { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 14px; }
-.camera-events-dialog h2 { margin: 0; font-size: 1.1rem; }
-.camera-events-dialog header button { width: 34px; height: 34px; border: 1px solid #476b83; border-radius: 9px; background: #132d40; color: inherit; cursor: pointer; }
-.camera-events-dialog section { display: grid; gap: 8px; }
-.camera-events-dialog section div, .camera-events-row { display: flex; justify-content: space-between; align-items: center; padding: 9px; border-radius: 9px; background: #071826; }
+.floorplan-camera-dialog.camera-events-dialog:not([open]) { display: none; }
+.floorplan-camera-dialog.camera-events-dialog { overflow: hidden; }
+.camera-events-dialog header { flex: none; }
+.camera-events-actions { display: flex; align-items: center; gap: 6px; }
+.camera-events-actions [data-camera-events-ack] { height: 28px; padding: 0 8px; border: 1px solid #476b83; border-radius: 6px; color: inherit; background: #132d40; white-space: nowrap; cursor: pointer; }
+/* Reserve the Live status line and a C410 frame even when the list is empty. */
+.camera-events-frame { position: relative; width: 100%; aspect-ratio: 16 / 9; min-height: 0; margin-top: calc(.77rem + 4px); }
+.camera-events-frame > section { position: absolute; inset: 0; display: grid; align-content: start; gap: 8px; overflow: auto; overscroll-behavior: contain; }
+.camera-events-frame > section[data-message] { place-content: center; text-align: center; }
+.camera-events-row { display: flex; justify-content: space-between; align-items: center; padding: 9px; border-radius: 9px; background: #071826; }
 .camera-events-row { width: 100%; border: 1px solid transparent; color: inherit; font: inherit; cursor: pointer; text-align: left; }
 .camera-events-row:hover, .camera-events-row:focus-visible { border-color: #5194ae; background: #102b3d; }
 .camera-events-back { justify-self: start; border: 1px solid #476b83; border-radius: 8px; padding: 7px 10px; background: #132d40; color: inherit; cursor: pointer; }
